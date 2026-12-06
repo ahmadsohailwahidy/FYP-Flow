@@ -1,0 +1,467 @@
+// =============================================================
+// FYP Management System — Prisma Schema
+// Database: PostgreSQL
+// ORM: Prisma
+// All table names use snake_case via @@map()
+// All column names use snake_case via @map()
+// =============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  
+}
+
+// =============================================================
+// ENUMS
+// =============================================================
+
+enum UserRole {
+  student
+  supervisor
+  admin
+  evaluator
+}
+
+enum UserStatus {
+  active
+  inactive
+}
+
+enum ProjectStatus {
+  draft
+  active
+  completed
+  cancelled
+}
+
+enum ProposalStatus {
+  draft
+  submitted
+  revision_requested
+  resubmitted
+  approved
+  rejected
+}
+
+enum TeamRole {
+  leader
+  member
+}
+
+/// Used on milestone_submissions to track the submission lifecycle.
+enum MilestoneStatus {
+  not_submitted
+  submitted
+  late
+  accepted
+  needs_improvement
+}
+
+/// Used on feedback.status_given — only the two values a supervisor
+/// can set when reviewing a submitted milestone.
+/// Kept separate from MilestoneStatus for semantic clarity.
+enum FeedbackDecision {
+  accepted
+  needs_improvement
+}
+
+enum EvaluationStatus {
+  pending
+  submitted
+}
+
+enum ScheduleStatus {
+  draft
+  published
+  cancelled
+}
+
+enum NotificationType {
+  deadline_alert
+  feedback_posted
+  proposal_reviewed
+  schedule_published
+  general
+}
+
+// =============================================================
+// MODELS
+// =============================================================
+
+/// All system users regardless of role.
+/// Role-specific nullable fields (registrationNumber, staffNumber)
+/// are populated only where relevant, avoiding separate profile tables.
+model User {
+  id                 Int        @id @default(autoincrement())
+  fullName           String     @map("full_name") @db.VarChar(150)
+  email              String     @unique @db.VarChar(200)
+  passwordHash       String     @map("password_hash")
+  role               UserRole
+  status             UserStatus @default(active)
+  department         String?    @db.VarChar(100)
+  /// Students only
+  registrationNumber String?    @map("registration_number") @db.VarChar(50)
+  /// Supervisors, admins, evaluators
+  staffNumber        String?    @map("staff_number") @db.VarChar(50)
+  createdAt          DateTime   @default(now()) @map("created_at")
+  updatedAt          DateTime   @updatedAt @map("updated_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  /// Named because Project has two FKs back to User
+  createdProjects      Project[]              @relation("ProjectCreator")
+  supervisedProjects   Project[]              @relation("ProjectSupervisor")
+  projectMemberships   ProjectMember[]
+  /// Named because Proposal has two FKs back to User
+  submittedProposals   Proposal[]             @relation("ProposalSubmitter")
+  reviewedProposals    Proposal[]             @relation("ProposalReviewer")
+  milestoneTemplates   MilestoneTemplate[]
+  milestoneSubmissions MilestoneSubmission[]
+  feedbackGiven        Feedback[]
+  rubricsCreated       Rubric[]
+  evaluations          Evaluation[]
+  schedulesCreated     PresentationSchedule[]
+  notifications        Notification[]
+  auditLogs            AuditLog[]
+  projectLikes         ProjectLike[]
+  projectComments      ProjectComment[]
+
+  @@map("users")
+}
+
+/// A student's final year project record.
+/// One project can have multiple proposals (versions) and multiple
+/// milestone submissions.
+model Project {
+  id           Int           @id @default(autoincrement())
+  title        String        @db.VarChar(250)
+  abstract     String?
+  category     String?       @db.VarChar(100)
+  status       ProjectStatus @default(draft)
+  /// The student who created the project
+  createdBy    Int           @map("created_by")
+  /// Set by admin via the supervisor assignment workflow
+  supervisorId Int?          @map("supervisor_id")
+  isPublished  Boolean       @default(false) @map("is_published")
+  publishedAt  DateTime?     @map("published_at")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  creator              User                  @relation("ProjectCreator", fields: [createdBy], references: [id])
+  supervisor           User?                 @relation("ProjectSupervisor", fields: [supervisorId], references: [id])
+  members              ProjectMember[]
+  proposals            Proposal[]
+  milestoneSubmissions MilestoneSubmission[]
+  feedback             Feedback[]
+  evaluations          Evaluation[]
+  /// One-to-one: a project has at most one published schedule
+  schedule             PresentationSchedule?
+  notifications        Notification[]
+  likes                ProjectLike[]
+  comments             ProjectComment[]
+
+  @@map("projects")
+}
+
+/// Join table resolving the many-to-many between students and projects.
+/// A project can have multiple student team members.
+/// A student can be a member of multiple projects.
+model ProjectMember {
+  id         Int      @id @default(autoincrement())
+  projectId  Int      @map("project_id")
+  userId     Int      @map("user_id")
+  roleInTeam TeamRole @default(member) @map("role_in_team")
+  joinedAt   DateTime @default(now()) @map("joined_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  project Project @relation(fields: [projectId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  /// A user can only be a member of a given project once
+  @@unique([projectId, userId])
+  @@map("project_members")
+}
+
+/// Stores each version of a project proposal.
+/// Each resubmission inserts a new row with an incremented version number.
+/// The current/active proposal is retrieved by the highest version or
+/// a status query (status = submitted | resubmitted).
+model Proposal {
+  id             Int            @id @default(autoincrement())
+  projectId      Int            @map("project_id")
+  submittedBy    Int            @map("submitted_by")
+  /// Starts at 1; incremented by the controller on each resubmission
+  version        Int            @default(1)
+  /// Relative path to the uploaded PDF, e.g. /uploads/proposals/uuid-ts.pdf
+  documentUrl    String?        @map("document_url")
+  title          String         @db.VarChar(250)
+  abstract       String?
+  status         ProposalStatus @default(draft)
+  /// Comments written by the supervisor during review
+  reviewComments String?        @map("review_comments")
+  reviewedBy     Int?           @map("reviewed_by")
+  reviewedAt     DateTime?      @map("reviewed_at")
+  submittedAt    DateTime?      @map("submitted_at")
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  project   Project @relation(fields: [projectId], references: [id])
+  submitter User    @relation("ProposalSubmitter", fields: [submittedBy], references: [id])
+  reviewer  User?   @relation("ProposalReviewer", fields: [reviewedBy], references: [id])
+
+  @@map("proposals")
+}
+
+/// Admin-defined milestone checkpoints that apply to all active projects.
+/// Admin creates templates; students submit against them.
+model MilestoneTemplate {
+  id          Int       @id @default(autoincrement())
+  name        String    @db.VarChar(150)
+  description String?
+  /// Controls the display/progression order of milestones
+  orderIndex  Int       @map("order_index")
+  /// Date when student submissions open (nullable = open immediately)
+  openDate    DateTime? @map("open_date") @db.Date
+  /// Deadline for student submissions
+  dueDate     DateTime  @map("due_date") @db.Date
+  createdBy   Int       @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  creator     User                  @relation(fields: [createdBy], references: [id])
+  submissions MilestoneSubmission[]
+
+  @@map("milestone_templates")
+}
+
+/// One submission record per project per milestone template.
+/// The unique constraint enforces this. The status field tracks
+/// the full lifecycle from not_submitted → submitted → accepted/needs_improvement.
+model MilestoneSubmission {
+  id                  Int             @id @default(autoincrement())
+  milestoneTemplateId Int             @map("milestone_template_id")
+  projectId           Int             @map("project_id")
+  submittedBy         Int             @map("submitted_by")
+  notes               String?
+  /// Relative path to uploaded file, e.g. /uploads/milestones/uuid-ts.pdf
+  fileUrl             String?         @map("file_url")
+  status              MilestoneStatus @default(not_submitted)
+  submittedAt         DateTime?       @map("submitted_at")
+  createdAt           DateTime        @default(now()) @map("created_at")
+  updatedAt           DateTime        @updatedAt @map("updated_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  milestoneTemplate MilestoneTemplate @relation(fields: [milestoneTemplateId], references: [id])
+  project           Project           @relation(fields: [projectId], references: [id])
+  submitter         User              @relation(fields: [submittedBy], references: [id])
+  feedback          Feedback[]
+
+  /// One submission record per project per milestone template
+  @@unique([milestoneTemplateId, projectId])
+  @@map("milestone_submissions")
+}
+
+/// Supervisor feedback on a submitted milestone.
+/// project_id is a denormalized FK — it matches milestoneSubmission.projectId
+/// and allows querying all feedback for a project without an extra join.
+model Feedback {
+  id                    Int              @id @default(autoincrement())
+  milestoneSubmissionId Int              @map("milestone_submission_id")
+  /// Denormalized for direct project-level queries
+  projectId             Int              @map("project_id")
+  supervisorId          Int              @map("supervisor_id")
+  comments              String
+  /// Whether the supervisor accepted the milestone or requests improvement
+  statusGiven           FeedbackDecision @map("status_given")
+  createdAt             DateTime         @default(now()) @map("created_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  milestoneSubmission MilestoneSubmission @relation(fields: [milestoneSubmissionId], references: [id])
+  project             Project             @relation(fields: [projectId], references: [id])
+  supervisor          User                @relation(fields: [supervisorId], references: [id])
+
+  @@map("feedback")
+}
+
+/// An evaluation rubric. Only one rubric may be active at a time.
+/// Activating a rubric (PATCH /api/rubrics/:id/activate) deactivates all others.
+model Rubric {
+  id          Int      @id @default(autoincrement())
+  name        String   @db.VarChar(150)
+  description String?
+  /// Only one rubric should have isActive = true at any time.
+  /// Enforced by the activate controller, not at the DB level.
+  isActive    Boolean  @default(false) @map("is_active")
+  createdBy   Int      @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  creator     User              @relation(fields: [createdBy], references: [id])
+  criteria    RubricCriterion[]
+  evaluations Evaluation[]
+
+  @@map("rubrics")
+}
+
+/// Individual scoring criteria that belong to a rubric.
+/// Each criterion has a max score and a weight used to compute the total.
+model RubricCriterion {
+  id            Int     @id @default(autoincrement())
+  rubricId      Int     @map("rubric_id")
+  criterionName String  @map("criterion_name") @db.VarChar(200)
+  description   String?
+  /// Maximum score achievable for this criterion
+  maxScore      Decimal @map("max_score") @db.Decimal(5, 2)
+  /// Weighting factor applied when computing total_score
+  weight        Decimal @default(1.00) @db.Decimal(5, 2)
+  orderIndex    Int     @map("order_index")
+
+  // ── Relations ──────────────────────────────────────────────
+  rubric           Rubric            @relation(fields: [rubricId], references: [id])
+  evaluationScores EvaluationScore[]
+
+  @@map("rubric_criteria")
+}
+
+/// One evaluation record per evaluator per project.
+/// total_score is computed and stored when the evaluator submits.
+/// Once submitted, the record is locked (status = submitted).
+model Evaluation {
+  id          Int              @id @default(autoincrement())
+  projectId   Int              @map("project_id")
+  evaluatorId Int              @map("evaluator_id")
+  rubricId    Int              @map("rubric_id")
+  /// Computed as SUM(score * weight) across all criteria on submit
+  totalScore  Decimal?         @map("total_score") @db.Decimal(6, 2)
+  remarks     String?
+  status      EvaluationStatus @default(pending)
+  submittedAt DateTime?        @map("submitted_at")
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  project   Project           @relation(fields: [projectId], references: [id])
+  evaluator User              @relation(fields: [evaluatorId], references: [id])
+  rubric    Rubric            @relation(fields: [rubricId], references: [id])
+  scores    EvaluationScore[]
+
+  /// An evaluator can only be assigned to a project once
+  @@unique([projectId, evaluatorId])
+  @@map("evaluations")
+}
+
+/// Individual criterion scores within a single evaluation.
+/// One row per criterion per evaluation.
+model EvaluationScore {
+  id                Int     @id @default(autoincrement())
+  evaluationId      Int     @map("evaluation_id")
+  rubricCriterionId Int     @map("rubric_criterion_id")
+  /// Must be >= 0 and <= rubricCriterion.maxScore (enforced in controller)
+  score             Decimal @db.Decimal(5, 2)
+  comments          String?
+
+  // ── Relations ──────────────────────────────────────────────
+  evaluation      Evaluation      @relation(fields: [evaluationId], references: [id])
+  rubricCriterion RubricCriterion @relation(fields: [rubricCriterionId], references: [id])
+
+  /// One score entry per criterion per evaluation
+  @@unique([evaluationId, rubricCriterionId])
+  @@map("evaluation_scores")
+}
+
+/// Admin-created defense presentation slots.
+/// One schedule per project (enforced by @unique on projectId).
+/// Published schedules are visible to all authenticated users.
+model PresentationSchedule {
+  id            Int            @id @default(autoincrement())
+  /// @unique enforces the one-to-one relationship with Project
+  projectId     Int            @unique @map("project_id")
+  scheduledDate DateTime       @map("scheduled_date") @db.Date
+  /// e.g. "10:00 AM – 11:00 AM"
+  timeSlot      String         @map("time_slot") @db.VarChar(50)
+  venue         String         @db.VarChar(150)
+  /// Free-text panel member names or notes
+  panelInfo     String?        @map("panel_info")
+  status        ScheduleStatus @default(draft)
+  createdBy     Int            @map("created_by")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  project Project @relation(fields: [projectId], references: [id])
+  creator User    @relation(fields: [createdBy], references: [id])
+
+  @@map("presentation_schedules")
+}
+
+/// In-app dashboard alerts triggered by system events.
+/// Never deleted — is_read flag controls visibility.
+model Notification {
+  id               Int              @id @default(autoincrement())
+  userId           Int              @map("user_id")
+  message          String
+  type             NotificationType
+  isRead           Boolean          @default(false) @map("is_read")
+  /// Nullable — links notification to a specific project when relevant
+  relatedProjectId Int?             @map("related_project_id")
+  createdAt        DateTime         @default(now()) @map("created_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  user           User     @relation(fields: [userId], references: [id])
+  relatedProject Project? @relation(fields: [relatedProjectId], references: [id])
+
+  @@map("notifications")
+}
+
+
+/// Optional — Could Have (Phase 7)
+/// Timestamped record of critical system actions for admin audit trail.
+/// Only implement controllers for this model in Phase 7 if time permits.
+
+model ProjectLike {
+  id        Int      @id @default(autoincrement())
+  projectId Int      @map("project_id")
+  userId    Int      @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  project Project @relation(fields: [projectId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@unique([projectId, userId])
+  @@map("project_likes")
+}
+
+model ProjectComment {
+  id        Int      @id @default(autoincrement())
+  projectId Int      @map("project_id")
+  userId    Int      @map("user_id")
+  comment   String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  project Project @relation(fields: [projectId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@map("project_comments")
+}
+
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int      @map("user_id")
+  /// e.g. "PROPOSAL_APPROVED", "SUPERVISOR_ASSIGNED", "EVALUATION_SUBMITTED"
+  action     String   @db.VarChar(100)
+  /// e.g. "proposal", "project", "evaluation"
+  entityType String   @map("entity_type") @db.VarChar(50)
+  /// The ID of the affected record (nullable for system-level actions)
+  entityId   Int?     @map("entity_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  // ── Relations ──────────────────────────────────────────────
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}

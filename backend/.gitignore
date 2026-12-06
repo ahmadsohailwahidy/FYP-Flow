@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Environment variables — never commit real secrets
+.env
+
+# Prisma generated files — regenerate with: npx prisma generate
+# (keep schema.prisma, ignore generated client if needed)
+
+# Uploaded files — do not commit user uploads
+src/uploads/proposals/*
+src/uploads/milestones/*
+
+# Keep the empty upload directories tracked by git
+!src/uploads/proposals/.gitkeep
+!src/uploads/milestones/.gitkeep
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+
