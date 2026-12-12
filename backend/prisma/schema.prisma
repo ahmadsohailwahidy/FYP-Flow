@@ -468,6 +468,5 @@ model AuditLog {
 
 
 
-// postgresql://neondb_owner:npg_lRi29OjgFeEm@ep-winter-mountain-bi2yodxh-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require
 
-//postgresql://neondb_owner:npg_lRi29OjgFeEm@ep-winter-mountain-bi2yodxh.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require
+
