@@ -80,6 +80,7 @@ const login = async (req, res, next) => {
       "Login successful",
     );
   } catch (err) {
+    console.error("LOGIN CONTROLLER ERROR:", err);
     next(err);
   }
 };
