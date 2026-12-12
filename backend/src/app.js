@@ -1,6 +1,6 @@
 require("dotenv").config();
 
-const userRoutes  = require("./routes/user.routes");
+const userRoutes = require("./routes/user.routes");
 const path = require("path");
 const express = require("express");
 const cors = require("cors");
@@ -45,9 +45,10 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // ── Request logging ───────────────────────────────────────────
-if (process.env.NODE_ENV !== "production") {
-  app.use(morgan("dev"));
-}
+// if (process.env.NODE_ENV !== "production") {
+//   app.use(morgan("dev"));
+// }
+app.use(morgan("combined"));
 
 // ── Static files — serve uploaded milestone files ─────────────
 // Files stored at src/uploads/ are accessible at /uploads/<path>
@@ -72,13 +73,10 @@ app.use("/api/evaluations", evaluationRoutes);
 // Phase 8 — Presentation Scheduling
 app.use("/api/presentations", presentationRoutes);
 
-
-
 // Phase 4 — Milestone Management and Feedback
 app.use("/api/milestone-templates", milestoneTemplateRoutes);
 
 app.use("/api/milestones", feedbackRoutes);
-
 
 // Phase 7 — Rubric and Evaluation
 app.use("/api/rubrics", rubricRoutes);
