@@ -27,9 +27,13 @@ const notFoundHandler = (req, res) => {
 const globalErrorHandler = (err, req, res, next) => {
   // Log full error in development for debugging
   if (process.env.NODE_ENV !== "production") {
+    // Log errors in all environments for debugging
     console.error("--- Global Error Handler ---");
     console.error("Route:", req.method, req.originalUrl);
-    console.error("Error:", err);
+    console.error("Error Name:", err.name);
+    console.error("Error Message:", err.message);
+    console.error("Error Code:", err.code);
+    console.error("Stack:", err.stack);
     console.error("----------------------------");
   }
 
