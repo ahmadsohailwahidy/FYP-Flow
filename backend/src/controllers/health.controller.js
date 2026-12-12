@@ -19,8 +19,13 @@ const getHealth = async (req, res) => {
     await prisma.$queryRaw`SELECT 1`;
     dbStatus = "connected";
   } catch (err) {
-    // DB failure is logged but does not crash the health endpoint
-    console.error("Health check — database connection failed:", err.message);
+  console.error("Health check — database connection failed:");
+  console.error("Message:", err.message);
+  console.error("Code:", err.code);
+  console.error("Meta:", err.meta);
+  console.error("Cause:", err.cause);
+  console.error("Stack:", err.stack);
+  console.error("Full error:", err);
   }
 
   return sendSuccess(
